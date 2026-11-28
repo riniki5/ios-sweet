@@ -225,8 +225,16 @@ The current PF_ROUTE patch is SHA-256
 Strict and ASan/UBSan host tests, Clang static analysis, clean patch-series
 replay, reversal and repository validation pass. CI run `46150531469` failed
 because the iPhoneOS SDK does not provide `net/route.h`; the helper now carries
-the required XNU layouts locally. A new CI build and hardware validation of this
-route change remain pending; no kernel rebuild is required.
+the required XNU layouts locally. CI run `46151087798` passed for commit
+`5e9736e`; its verified artifact is staged outside git at
+`work-toco/wifi-ci-46151087798/sweet-wifi-0239-ios16`. The 286,208-byte arm64
+`wland` has SHA-256
+`ed19a97b620be9272fe9cd6018f348f1a147ace78411cff6350bf7b8e279749a`;
+`netsvc` has SHA-256
+`9dd177fb35f54f840d830968ce87f0c240ebbd98fbe96872a6243fdfb29bf390`.
+Manifests, binary hashes and all eight normalized patch hashes verify. Hardware
+installation and validation remain pending because the phone's USB CDC endpoint
+is not answering ARP or the file service; no kernel rebuild is required.
 
 The next boot must show the route socket, an acknowledged scoped
 `255.255.255.255` host-route ADD, and successful raw DISCOVER transmission.
