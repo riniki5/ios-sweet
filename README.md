@@ -7,9 +7,9 @@ This repository contains two different device tracks. Check the branch before us
 | [`main`](https://github.com/riniki5/ios-sweet/tree/main) | Xiaomi Redmi Note 10 Pro (`sweet`, SM7150) | Upstream `sweet` port, documented below |
 | [`codex/springboard-gpu-access`](https://github.com/riniki5/ios-sweet/tree/codex/springboard-gpu-access) | Xiaomi Mi Note 10 Lite (`toco`, SM7150G) | Active development branch and current focus |
 
-## Current `toco` status — 2026-11-27
+## Current `toco` status — 2026-11-28
 
-Known-good CPU-rendered configurations have reached the iOS lock/home screen with working Focaltech touch and hardware buttons. WCN3990 scanning, WPA2 authentication and association work through the kernel `en0` bridge. The new Layer-3 DHCP helper passed [arm64 iOS CI run 45959320701](https://github.com/riniki5/ios-sweet/actions/runs/45959320701), but its verified artifact is not installed on the phone yet; IPv4 routing, DNS, Settings integration and Safari web access remain unverified.
+Known-good CPU-rendered configurations have reached the iOS lock/home screen with working Focaltech touch and hardware buttons. WCN3990 scanning, WPA2 authentication, association and key installation work through the kernel `en0` bridge. The installed PF_ROUTE DHCP helper has now completed a lease, configured `en0` and a scoped default route, published DNS/SystemConfiguration state, answered inbound ICMP and reached a LAN HTTP server. Internet Settings still spins, a visible Safari result is unconfirmed, and DNS/HTTPS are not yet directly proved; an entitlement-gated kernel fix for delegated app-networking sockets is under validation.
 
 Adreno 618 firmware/GMU/HFI/SMMU/ZAP/SQE bring-up has completed, but a successful native-Metal UI draw and stable 60 FPS have not been confirmed. GPU diagnostic boots can still stall at the Apple logo. The latest boot does not establish working wallpaper, Bluetooth, cellular, speaker audio, haptics, motion/light sensors or Safari video on `toco`; those features must not be inferred from the `sweet` table below.
 
