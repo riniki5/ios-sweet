@@ -56,17 +56,15 @@ index 9607cd7..8ca98ab 100644
  		return -1;
 diff --git a/phone/wifi/l3dhcp.c b/phone/wifi/l3dhcp.c
 new file mode 100755
-index 0000000..fae02b4
+index 0000000..75bbb0e
 --- /dev/null
 +++ b/phone/wifi/l3dhcp.c
-@@ -0,0 +1,1202 @@
+@@ -0,0 +1,1265 @@
 +#include <arpa/inet.h>
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <mach/mach_time.h>
 +#include <net/if.h>
-+#include <net/if_dl.h>
-+#include <net/route.h>
 +#include <netinet/in.h>
 +#include <poll.h>
 +#include <signal.h>
@@ -91,6 +89,71 @@ index 0000000..fae02b4
 +#ifndef IPPROTO_RAW
 +#define IPPROTO_RAW 255
 +#endif
++#ifndef PF_ROUTE
++#define PF_ROUTE 24
++#endif
++#ifndef AF_LINK
++#define AF_LINK 18
++#endif
++#ifndef SO_USELOOPBACK
++#define SO_USELOOPBACK 0x0040
++#endif
++
++#define L3_RTM_VERSION 5
++#define L3_RTM_ADD 1
++#define L3_RTM_DELETE 2
++#define L3_RTF_UP 0x1
++#define L3_RTF_GATEWAY 0x2
++#define L3_RTF_HOST 0x4
++#define L3_RTF_DONE 0x40
++#define L3_RTF_STATIC 0x800
++#define L3_RTF_IFSCOPE 0x1000000
++#define L3_RTA_DST 0x1
++#define L3_RTA_GATEWAY 0x2
++#define L3_RTA_NETMASK 0x4
++#define L3_RTA_IFP 0x10
++#define L3_RTA_IFA 0x20
++
++struct l3_sockaddr_dl {
++    uint8_t sdl_len;
++    uint8_t sdl_family;
++    uint16_t sdl_index;
++    uint8_t sdl_type;
++    uint8_t sdl_nlen;
++    uint8_t sdl_alen;
++    uint8_t sdl_slen;
++    char sdl_data[12];
++};
++
++struct l3_rt_metrics {
++    uint32_t rmx_locks;
++    uint32_t rmx_mtu;
++    uint32_t rmx_hopcount;
++    int32_t rmx_expire;
++    uint32_t rmx_recvpipe;
++    uint32_t rmx_sendpipe;
++    uint32_t rmx_ssthresh;
++    uint32_t rmx_rtt;
++    uint32_t rmx_rttvar;
++    uint32_t rmx_pksent;
++    uint32_t rmx_state;
++    uint32_t rmx_filler[3];
++};
++
++struct l3_rt_msghdr {
++    uint16_t rtm_msglen;
++    uint8_t rtm_version;
++    uint8_t rtm_type;
++    uint16_t rtm_index;
++    int32_t rtm_flags;
++    int32_t rtm_addrs;
++    int32_t rtm_pid;
++    int32_t rtm_seq;
++    int32_t rtm_errno;
++    int32_t rtm_use;
++    uint32_t rtm_inits;
++    struct l3_rt_metrics rtm_rmx;
++};
 +
 +#define L3_IFM_AVALID 0x00000001
 +#define L3_IFM_ACTIVE 0x00000002
@@ -313,8 +376,8 @@ index 0000000..fae02b4
 +}
 +
 +struct l3_route_message {
-+    struct rt_msghdr hdr;
-+    uint8_t addrs[4 * sizeof(struct sockaddr_in) + 2 * sizeof(struct sockaddr_dl)];
++    struct l3_rt_msghdr hdr;
++    uint8_t addrs[4 * sizeof(struct sockaddr_in) + 2 * sizeof(struct l3_sockaddr_dl)];
 +};
 +
 +static int route_sequence;
@@ -331,7 +394,7 @@ index 0000000..fae02b4
 +
 +static void route_put_link(uint8_t **cursor, unsigned index)
 +{
-+    struct sockaddr_dl *sockaddr = (struct sockaddr_dl *)*cursor;
++    struct l3_sockaddr_dl *sockaddr = (struct l3_sockaddr_dl *)*cursor;
 +    memset(sockaddr, 0, sizeof(*sockaddr));
 +    sockaddr->sdl_len = sizeof(*sockaddr);
 +    sockaddr->sdl_family = AF_LINK;
@@ -360,16 +423,16 @@ index 0000000..fae02b4
 +                continue;
 +            return -1;
 +        }
-+        if (length < (ssize_t)sizeof(struct rt_msghdr))
++        if (length < (ssize_t)sizeof(struct l3_rt_msghdr))
 +            continue;
-+        struct rt_msghdr *ack = (struct rt_msghdr *)response;
++        struct l3_rt_msghdr *ack = (struct l3_rt_msghdr *)response;
 +        if (ack->rtm_seq != sequence)
 +            continue;
 +        if (ack->rtm_errno) {
 +            errno = ack->rtm_errno;
 +            return -1;
 +        }
-+        if (!(ack->rtm_flags & RTF_DONE)) {
++        if (!(ack->rtm_flags & L3_RTF_DONE)) {
 +            errno = EPROTO;
 +            return -1;
 +        }
@@ -390,22 +453,22 @@ index 0000000..fae02b4
 +    struct l3_route_message message;
 +    memset(&message, 0, sizeof(message));
 +    message.hdr.rtm_type = type;
-+    message.hdr.rtm_version = RTM_VERSION;
++    message.hdr.rtm_version = L3_RTM_VERSION;
 +    if (!route_sequence)
 +        route_sequence = arc4random();
 +    message.hdr.rtm_seq = ++route_sequence;
 +    message.hdr.rtm_index = (u_short)index;
-+    message.hdr.rtm_flags = RTF_UP | RTF_STATIC | RTF_IFSCOPE;
-+    message.hdr.rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_IFP;
++    message.hdr.rtm_flags = L3_RTF_UP | L3_RTF_STATIC | L3_RTF_IFSCOPE;
++    message.hdr.rtm_addrs = L3_RTA_DST | L3_RTA_GATEWAY | L3_RTA_IFP;
 +    if (gateway)
-+        message.hdr.rtm_flags |= RTF_GATEWAY;
++        message.hdr.rtm_flags |= L3_RTF_GATEWAY;
 +    if (host) {
-+        message.hdr.rtm_flags |= RTF_HOST;
++        message.hdr.rtm_flags |= L3_RTF_HOST;
 +    } else {
-+        message.hdr.rtm_addrs |= RTA_NETMASK;
++        message.hdr.rtm_addrs |= L3_RTA_NETMASK;
 +    }
 +    if (source)
-+        message.hdr.rtm_addrs |= RTA_IFA;
++        message.hdr.rtm_addrs |= L3_RTA_IFA;
 +
 +    uint8_t *cursor = message.addrs;
 +    route_put_in(&cursor, destination);
@@ -429,7 +492,7 @@ index 0000000..fae02b4
 +{
 +    if (add && !gateway)
 +        return 0;
-+    int result = route_send(ifname, add ? RTM_ADD : RTM_DELETE, 0, gateway, source, 0);
++    int result = route_send(ifname, add ? L3_RTM_ADD : L3_RTM_DELETE, 0, gateway, source, 0);
 +    if (result < 0)
 +        log_msg("%s default route via %s: %s", add ? "add" : "delete", ifname, strerror(errno));
 +    return result;
@@ -437,7 +500,7 @@ index 0000000..fae02b4
 +
 +static int broadcast_route(const char *ifname, uint32_t source, int add)
 +{
-+    int result = route_send(ifname, add ? RTM_ADD : RTM_DELETE,
++    int result = route_send(ifname, add ? L3_RTM_ADD : L3_RTM_DELETE,
 +                            htonl(INADDR_BROADCAST), 0, source, 1);
 +    if (result < 0)
 +        log_msg("%s limited-broadcast route on %s: %s",

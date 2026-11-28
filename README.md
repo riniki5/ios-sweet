@@ -202,6 +202,9 @@ through PF_ROUTE. It adds/deletes the scoped limited-broadcast host route with
 an `AF_LINK` gateway and adds/deletes the scoped default route with the offered
 IPv4 gateway, zero netmask and interface source address. Route operations use
 sequence-matched acknowledgements and fail closed on errors or missing `RTF_DONE`.
+Because the iOS SDK omits the route headers, the helper carries the packed XNU
+route-message and link-sockaddr layouts locally; the host harness checks their
+sizes and constants against XNU.
 
 CI run `46009265668` (`0acef49`) fixes helper standard-stream inheritance:
 `POSIX_SPAWN_CLOEXEC_DEFAULT` closes stdout/stderr when the spawn actions do not
@@ -216,12 +219,14 @@ and `en0` link-up, and receives DHCP OFFER-shaped broadcasts at UDP 68. Those
 packets do not match this phone's BOOTP transaction and MAC, and every raw send
 returns `EHOSTUNREACH`, so this phone emits no DISCOVER and no lease follows.
 The current PF_ROUTE patch is SHA-256
-`f3c078b65cc48c7890ed6147921ca4ac492ce854de3e6b39cde16febdd003fd1`; its canonical
+`d2d39d6164108a5ca1843b621443f28ef200b64f82369c5335fb6028c61550a5`; its canonical
 `l3dhcp.c` hash is
-`fbb3641cc4e71f765516eb19451f8455573b50454d6a2e5b0f68fd85bbad827a`.
+`8e0f698687d1490ad1f0f550521e8389446d0a015159b394be1d1a063e99eed0`.
 Strict and ASan/UBSan host tests, Clang static analysis, clean patch-series
-replay, reversal and repository validation pass. CI and hardware validation of
-this route change remain pending; no kernel rebuild is required.
+replay, reversal and repository validation pass. CI run `46150531469` failed
+because the iPhoneOS SDK does not provide `net/route.h`; the helper now carries
+the required XNU layouts locally. A new CI build and hardware validation of this
+route change remain pending; no kernel rebuild is required.
 
 The next boot must show the route socket, an acknowledged scoped
 `255.255.255.255` host-route ADD, and successful raw DISCOVER transmission.
