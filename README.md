@@ -181,15 +181,14 @@ With patch `0008`, `wland` supervises the `l3dhcp` helper after opening `/dev/wl
 The helper waits for asynchronous `en0` creation, explicitly raises the
 interface, then waits for `SIOCGIFMEDIA` to report both `IFM_AVALID` and
 `IFM_ACTIVE`. It keeps a temporary randomized IPv4 link-local address as a
-scoped route, but initial SELECTING and REQUESTING packets use a raw IPv4
-socket bound with `IP_BOUND_IF`: source `0.0.0.0`, destination
-`255.255.255.255`, UDP ports 68 and 67. The raw frame has valid IPv4 and UDP
-checksums and a nonzero IPv4 ID. The ordinary UDP socket remains bound to port
-68 for OFFER/ACK reception; renewal is UDP unicast to the server, and rebinding
-uses raw IPv4 with the leased source and subnet broadcast. This replaces the
-old `169.254.x.x/16` source/subnet-broadcast approach, which produced four
-DISCOVERs but no OFFER on hardware. The helper replaces the temporary address
-with the leased address, handles renewal/rebinding/expiry, rolls back failed
+source and installs an interface-scoped host route to `255.255.255.255` before
+using a raw IPv4 socket bound with `IP_BOUND_IF`: source `0.0.0.0`, destination
+`255.255.255.255`, UDP ports 68 and 67. The raw frame has a valid IPv4 checksum,
+a nonzero IPv4 ID and a zero UDP checksum, which IPv4 permits and XNU accepts.
+The ordinary UDP socket remains bound to port 68 for OFFER/ACK reception;
+renewal is UDP unicast to the server, and rebinding uses raw IPv4 with the leased
+source and subnet broadcast. The helper replaces the temporary address with the
+leased address, handles renewal/rebinding/expiry, rolls back failed
 address/route changes, and cleans up on link loss or shutdown. DHCP DNS is
 written atomically to `/etc/resolv.conf` only when no resolver file already
 exists, and the lease is also published through `netsvc` for
@@ -198,6 +197,12 @@ disable this helper. Set `WLAND_FORCE_UTUN=1` to bypass the kernel bridge and
 use the existing userland `ipnet`/utun DHCP path instead. These are `wland`
 environment variables, not kernel boot arguments.
 
+The iOS root image has no `/sbin/route`, so the helper applies routes directly
+through PF_ROUTE. It adds/deletes the scoped limited-broadcast host route with
+an `AF_LINK` gateway and adds/deletes the scoped default route with the offered
+IPv4 gateway, zero netmask and interface source address. Route operations use
+sequence-matched acknowledgements and fail closed on errors or missing `RTF_DONE`.
+
 CI run `46009265668` (`0acef49`) fixes helper standard-stream inheritance:
 `POSIX_SPAWN_CLOEXEC_DEFAULT` closes stdout/stderr when the spawn actions do not
 explicitly inherit them, so `wland` now adds `posix_spawn_file_actions_addinherit_np`
@@ -205,38 +210,28 @@ for fds 0, 1 and 2 before spawning `/var/local/bin/wland l3dhcp`. This corrected
 binary is installed and readback-verified on the phone; the previous
 `45987546268` binary lacked the fix.
 
-Validation must show `helper entered`, the `en0` interface index and raw/UDP
-DHCP sockets, DHCP DISCOVER/OFFER/REQUEST/ACK, an `en0` IPv4 address and
-netmask, a default route through the offered router, and successful `netsvc up`
-publication. The host-order-length correction passed host protocol, checksum,
-sanitizer and static-analysis checks, and CI run `46130693764` produced a
-strict-codesign-verified arm64 `wland` with SHA-256
-`193bdc7363fc3d24a9d6c496f89b466cdf65497fbe4bbd39a8d6f4624948f4aa`.
-`netsvc` remains byte-identical. That corrected binary is installed,
-readback-verified and has now temporary-booted. WCN3990 association and the
-`en0` bridge came up, and the kernel trace captured repeated IPv4 UDP packets
-from the router's DHCP server to `255.255.255.255:68`; no OFFER acceptance,
-REQUEST, ACK, lease, route or resolver publication followed. The fetched
-userspace log was an early partial snapshot, and the USB CDC endpoint then
-stalled, so the exact receive/parser failure is not yet known. Diagnostic CI
-run `46133130346` passed with bounded socket-reply and rejection logging. A
-read-only XNU audit then proved that raw output substitutes the temporary
-interface address for source `0.0.0.0` without repairing the helper's UDP
-checksum. Follow-up CI run `46133441427` passed; its arm64 `wland` is 285,952
-bytes with SHA-256
-`97c5aa8369b7748fb610b232dc63bfe50ceacf7238ef04299bc2dc16a0fc02d0`.
-It retains the bounded diagnostics, tolerates malformed optional domain names,
-decodes RFC 3397 domain-search options, and leaves the IPv4 UDP checksum zero,
-which is valid and explicitly accepted by XNU. On 2026-11-28 the previous
-`193bdc7363fc3d24a9d6c496f89b466cdf65497fbe4bbd39a8d6f4624948f4aa` binary
-was backed up, this final binary was exact-replaced, phone readback matched
-`97c5aa8369b7748fb610b232dc63bfe50ceacf7238ef04299bc2dc16a0fc02d0`, and
-`SYNC` succeeded. Hardware validation remains pending: reboot to fastboot and
-temporary-boot the network-trace image, then compare ICMP to a public IP with
-name resolution and test both HTTP and HTTPS in Safari; TLS clock and
-certificate trust remain separate checks. The USB file service has no
-command-execution primitive, so use the persisted `wland` log and Safari until
-a diagnostic shell is available.
+The zero-checksum artifact from CI run `46133441427` is installed and
+readback-verified. On hardware it completes WCN3990 association, key installation
+and `en0` link-up, and receives DHCP OFFER-shaped broadcasts at UDP 68. Those
+packets do not match this phone's BOOTP transaction and MAC, and every raw send
+returns `EHOSTUNREACH`, so this phone emits no DISCOVER and no lease follows.
+The current PF_ROUTE patch is SHA-256
+`f3c078b65cc48c7890ed6147921ca4ac492ce854de3e6b39cde16febdd003fd1`; its canonical
+`l3dhcp.c` hash is
+`fbb3641cc4e71f765516eb19451f8455573b50454d6a2e5b0f68fd85bbad827a`.
+Strict and ASan/UBSan host tests, Clang static analysis, clean patch-series
+replay, reversal and repository validation pass. CI and hardware validation of
+this route change remain pending; no kernel rebuild is required.
+
+The next boot must show the route socket, an acknowledged scoped
+`255.255.255.255` host-route ADD, and successful raw DISCOVER transmission.
+Then verify OFFER/REQUEST/ACK, an `en0` IPv4 address and netmask, a scoped default
+route, resolver publication and `netsvc up`, followed by DNS, ICMP, HTTP/HTTPS,
+Settings and link stability. If the route ADD succeeds but raw send still returns
+`EHOSTUNREACH`, inspect NECP raw-send policy rejection before changing strict
+BOOTP receive validation. The USB file service has no command-execution
+primitive, so use the persisted `wland` log and Safari until a diagnostic shell
+is available.
 
 The CPU renderer is the frame-time limit on this panel, so `tools/toco-shim.sh` reports a smaller logical display by default: 828×1792 (iPhone XR class, 414×896 points at 2×). It passes the same dimensions to the ADT and the `sweetfb_w`/`sweetfb_h` boot args, and AppleCLCD stretches the frames to 1080×2340. Override both dimensions together with `SWEET_FB_W`/`SWEET_FB_H`; `SWEET_FB_SCALE` controls the ADT scale. The ADT and the boot args must agree.
 
