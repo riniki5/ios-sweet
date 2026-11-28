@@ -241,8 +241,9 @@ still shows its loading spinner, and a visible Safari result remains unconfirmed
 The boot log shows `nsurlsessiond` and `mDNSResponder` denied privilege `10001`
 (`PRIV_NET_PRIVILEGED_SOCKET_DELEGATE`), which prevents delegated sockets used
 to attribute app traffic. Patch `0064` now grants that privilege only to a
-process holding `com.apple.private.network.socket-delegate`; its kernel CI and
-hardware validation are pending. Do not accept Apple80211 `SET_PROPERTY`
+process holding `com.apple.private.network.socket-delegate`; kernel CI run
+`46158361885` passed for `912d2c9`, and hardware validation is pending. Do not
+accept Apple80211 `SET_PROPERTY`
 requests blindly: other iOS 16.7 ports leave them unhandled while Wi-Fi works.
 
 The USB file service has no command-execution primitive. It worked for the
