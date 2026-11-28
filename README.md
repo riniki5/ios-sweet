@@ -257,7 +257,10 @@ that reset/disconnect left `ud.configured` set and the next `SET_CONFIGURATION`
 skipped endpoint setup and RX re-arming. Patch `0172` tracks active transfer
 resources, ends them before buffer reuse, drops queued TX mbufs, disables the
 data endpoints and permits clean reconfiguration. Replay/reversal and the saved
-XNU compile command pass; CI and a temporary-boot reattach test remain pending.
+XNU compile command pass; XNU CI run `46174993972` passed for `7730913`. Its
+checksum-verified kernel has SHA-256
+`40701829ad7bc326839388f1d4690896ad6fbe003f9ccb68bfb8513796bca36e`.
+A temporary-boot reattach test remains pending.
 Wi-Fi lockdown accepts TCP `62078` but does not answer `QueryType`, so it cannot
 currently provide syslog or a diagnostic shell. Keep the file service bound only
 to the USB Ethernet link.
