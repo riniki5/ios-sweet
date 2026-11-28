@@ -8,7 +8,7 @@ The project descends from [dipa-studio/ios-sweet](https://github.com/dipa-studio
 
 Active development is on [`codex/springboard-gpu-access`](https://github.com/riniki5/ios-sweet/tree/codex/springboard-gpu-access). The fork's default `main` branch retains the upstream `sweet` port; its hardware and feature claims are not `toco` results.
 
-As of **2026-11-28**, known-good CPU-rendered configurations have reached the iOS lock/home screen with working touch and hardware buttons. WCN3990 scanning, WPA2 authentication, association and key installation work through the kernel `en0` bridge. The installed PF_ROUTE `wland` has now completed DHCP, configured `en0` and a scoped default route, published DNS/SystemConfiguration state, answered inbound ICMP and reached a LAN HTTP server. Internet Settings still spins and a visible Safari result is unconfirmed; DNS and HTTPS remain unproven. The boot log shows app-networking daemons denied delegated-socket privilege, so patch `0064` adds the matching entitlement-gated grant and awaits kernel CI/hardware validation. The Apple-logo spinner also includes a PosterBoard first-time setup assertion; static tracing identifies a startup race that can populate its switcher configuration too early, and the compatibility patch is prepared but not yet installed. GPU firmware staging, GMU/HFI startup, SMMU translation, ZAP authentication, SQE startup and a CP fence have completed on toco; a successful native-Metal UI draw and stable 60 FPS have not been confirmed, and GPU diagnostic boots may still stall at the Apple logo.
+As of **2026-11-28**, known-good CPU-rendered configurations have reached the iOS lock/home screen with working touch and hardware buttons. WCN3990 scanning, WPA2 authentication, association and key installation work through the kernel `en0` bridge. The installed PF_ROUTE `wland` has completed DHCP, configured `en0` and a scoped default route, published DNS/SystemConfiguration state, answered inbound ICMP and reached a LAN HTTP server. A later temporary boot confirmed that patch `0064` removes the targeted `nsurlsessiond`/`mDNSResponder` delegated-socket denials and again completed DHCP/routing. Internet Settings still spins and a visible Safari result is unconfirmed; DNS and HTTPS remain unproven. USB CDC later stopped answering after a WSL restart, reproducing a reset/reconfiguration bug; patch `0172` now ends active transfers and rebuilds the data endpoints, with local compile/replay checks passed and CI/hardware validation pending. The Apple-logo spinner also includes a PosterBoard first-time setup assertion; static tracing identifies a startup race that can populate its switcher configuration too early, and the compatibility patch is prepared but not yet installed. GPU firmware staging, GMU/HFI startup, SMMU translation, ZAP authentication, SQE startup and a CP fence have completed on toco; a successful native-Metal UI draw and stable 60 FPS have not been confirmed, and GPU diagnostic boots may still stall at the Apple logo.
 
 > Experimental bring-up, not a usable phone OS. Many things are missing or stubbed (see below), and Apple's security model is mostly switched off. It installs into `userdata` and **erases Android's user data**. Never flash `boot`, `dtbo` or `recovery`; test kernels only with `fastboot boot shim-boot.img`.
 
@@ -26,14 +26,14 @@ As of **2026-11-28**, known-good CPU-rendered configurations have reached the iO
 | GPU bring-up | Adreno 618 GMU firmware, HFI, SMMU, ZAP, SQE and CP fence verified on toco; native-Metal UI rendering still needs qualification |
 | Touch | Focaltech FTM5 (f521) over I²C, AVDD voted to 3.0 V through RPMh, delivered as HID digitizer events |
 | Buttons | Power and volume up/down (PMIC through SPMI) as HID consumer keys; lock/wake works |
-| Wi-Fi link | WCN3990 firmware, scanning, WPA2 authentication, key installation and association work through the kernel `en0` bridge. The PF_ROUTE DHCP artifact completed a lease, scoped default route, resolver/SystemConfiguration publication, inbound ICMP and outbound LAN HTTP on 2026-11-28; Settings/Safari integration, DNS and HTTPS remain unvalidated |
+| Wi-Fi link | WCN3990 firmware, scanning, WPA2 authentication, key installation and association work through the kernel `en0` bridge. The PF_ROUTE DHCP artifact completed a lease, scoped default route, resolver/SystemConfiguration publication, inbound ICMP and outbound LAN HTTP on 2026-11-28; a later boot repeated DHCP/routing and confirmed the delegated-socket entitlement fix. Settings/Safari integration, DNS and HTTPS remain unvalidated |
 | Battery | Bring-up IOPMPowerSource service with a static 100% reading and charging icon; not real fuel-gauge telemetry |
 | Device identity | Emulated iPhone X identity (`iPhone10,3` / `D22AP`) for userland compatibility and gesture UI; the physical device remains a Mi Note 10 Lite |
 | Activation | Bring-up activation path in mobileactivationd, selected through device-tree security status; not a genuine Apple activation |
 
 ## What does not work (yet)
 
-- **Wi-Fi application integration is incomplete.** Layer 3 works: the installed PF_ROUTE helper receives a DHCP lease, configures `en0` and its scoped default route, publishes resolver/SystemConfiguration state, answers ICMP and reaches a LAN HTTP server. Internet Settings still shows a loading spinner, no visible Safari result is confirmed, and DNS/HTTPS are not directly proved. `nsurlsessiond` and `mDNSResponder` are denied `PRIV_NET_PRIVILEGED_SOCKET_DELEGATE`; patch `0064` grants it only with `com.apple.private.network.socket-delegate` and awaits CI/hardware validation. USB management later stopped answering ARP/TCP, and Wi-Fi lockdownd accepts TCP but does not answer `QueryType`.
+- **Wi-Fi application integration is incomplete.** Layer 3 works: the installed PF_ROUTE helper receives a DHCP lease, configures `en0` and its scoped default route, publishes resolver/SystemConfiguration state, answers ICMP and reaches a LAN HTTP server. A later boot repeated DHCP/routing and showed the targeted `nsurlsessiond`/`mDNSResponder` delegated-socket denials are gone after patch `0064`. Internet Settings still shows a loading spinner, no visible Safari result is confirmed, and DNS/HTTPS are not directly proved. USB management later stopped answering ARP/TCP after a WSL restart; patch `0172` implements transfer cleanup and endpoint reconfiguration and awaits CI/hardware validation. Wi-Fi lockdownd accepts TCP but does not answer `QueryType`.
 - **PosterBoard can crash during first-time extension setup.** Preserved boot logs show `-[PBFPosterExtensionDataStore _stateLock_setupSwitcherConfigurationForFirstTime]` asserting `!_stateLock_switcherConfiguration`. Static tracing shows SpringBoard can request active-poster data from wallpaper callbacks while its asynchronous PosterBoard prewarm is still pending; the lazy getter then fills ivar `0x98` before the extension update calls first-time setup. A same-length shared-cache compatibility patch is prepared but not yet installed or boot-tested.
 - **GPU UI rendering is not yet qualified.** The strict CI kernel and matching native Metal bundle are built and verified, but the first temporary boot produced no USB telemetry and the phone is no longer in fastboot. A newer stage-0 diagnostic adds `GETLOG` and disables the GPU audit for the safest log-recovery boot; boot it with `SWEET_LOG_PERSIST=0` to retrieve the preceding boot's log. Stage 1 can also disable the unconditional DDR vote and BO-pool reservation. NativeAdreno is published only after strict clock and render-profile checks; a successful on-screen Metal draw and responsive UI have not yet been confirmed. Raw MMIO and secure-monitor transactions remain outside same-CPU timeout protection, so keep the GPU opt-in and preserve the working touch path while validating the userspace bundle.
 - **Few apps.** The image has only what is on the system volume. There is no App Store, no Apple ID, and some Settings pages are empty. Several apps show a black window (Phone, Photos, Messages) because they need hardware we do not have.
@@ -238,19 +238,29 @@ route, resolver publication and `netsvc` SystemConfiguration publication.
 Inbound ICMP replied 6/6 and later 3/3; outbound HTTP from the phone reached a
 LAN server. DNS and HTTPS have not yet been proved directly. Internet Settings
 still shows its loading spinner, and a visible Safari result remains unconfirmed.
-The boot log shows `nsurlsessiond` and `mDNSResponder` denied privilege `10001`
-(`PRIV_NET_PRIVILEGED_SOCKET_DELEGATE`), which prevents delegated sockets used
-to attribute app traffic. Patch `0064` now grants that privilege only to a
-process holding `com.apple.private.network.socket-delegate`; kernel CI run
-`46158361885` passed for `912d2c9`, and hardware validation is pending. Do not
-accept Apple80211 `SET_PROPERTY`
-requests blindly: other iOS 16.7 ports leave them unhandled while Wi-Fi works.
+The boot that first exposed the privilege problem showed `nsurlsessiond` and
+`mDNSResponder` denied privilege `10001` (`PRIV_NET_PRIVILEGED_SOCKET_DELEGATE`),
+which prevents delegated sockets used to attribute app traffic. Patch `0064`
+grants that privilege only to a process holding
+`com.apple.private.network.socket-delegate`; kernel CI run `46158361885` passed
+for `912d2c9`. Its temporary-boot log no longer contains either daemon denial,
+and DHCP/default-route reconciliation completed again. The remaining
+`kernel_task privilege 10001 denied` line is not from those daemons. Do not
+accept Apple80211 `SET_PROPERTY` requests blindly: other iOS 16.7 ports leave
+them unhandled while Wi-Fi works.
 
 The USB file service has no command-execution primitive. It worked for the
-PF_ROUTE installation but later stopped answering ARP/TCP while Wi-Fi remained
-usable; Wi-Fi lockdown accepts TCP `62078` but does not answer `QueryType`, so
-it cannot currently provide syslog or a diagnostic shell. Keep the file service
-bound only to the USB Ethernet link.
+PF_ROUTE installation but later stopped answering ARP/TCP after WSL restarted,
+while Wi-Fi remained usable. The gadget re-enumerated on USBIP bus `3-5`, but
+the interface had no carrier and TCP `2223` was unreachable. Static audit found
+that reset/disconnect left `ud.configured` set and the next `SET_CONFIGURATION`
+skipped endpoint setup and RX re-arming. Patch `0172` tracks active transfer
+resources, ends them before buffer reuse, drops queued TX mbufs, disables the
+data endpoints and permits clean reconfiguration. Replay/reversal and the saved
+XNU compile command pass; CI and a temporary-boot reattach test remain pending.
+Wi-Fi lockdown accepts TCP `62078` but does not answer `QueryType`, so it cannot
+currently provide syslog or a diagnostic shell. Keep the file service bound only
+to the USB Ethernet link.
 
 The CPU renderer is the frame-time limit on this panel, so `tools/toco-shim.sh` reports a smaller logical display by default: 828×1792 (iPhone XR class, 414×896 points at 2×). It passes the same dimensions to the ADT and the `sweetfb_w`/`sweetfb_h` boot args, and AppleCLCD stretches the frames to 1080×2340. Override both dimensions together with `SWEET_FB_W`/`SWEET_FB_H`; `SWEET_FB_SCALE` controls the ADT scale. The ADT and the boot args must agree.
 
@@ -365,7 +375,7 @@ Not in git: partition backups, live device trees, recovery images, Apple firmwar
 | 0061 | Present the display as 1125×2436 |
 | 0062 | RPMh regulator vote for the touch rail; battery power source |
 | 0063 | GENI FIFO packing fix and the Goodix GT9896 protocol |
-| 0064 | Grant PRIV_WORK_INTERVAL (UIKit's CoreAnimation work interval) |
+| 0064 | Entitlement-gated `PRIV_WORK_INTERVAL` and `PRIV_NET_PRIVILEGED_SOCKET_DELEGATE` grants |
 | 0065 | SMP: secondary A55 cores via PSCI CPU_ON |
 | 0066–0067 | Fault-region crash info; console mute |
 | 0068 | IOSurface lookup semantics for already-mapped surfaces |
@@ -377,6 +387,7 @@ Not in git: partition backups, live device trees, recovery images, Apple firmwar
 | 0087 | GPU PLL0 (Fabia) start and the GX_GFX3D root clock switched to `crc_div`, so the core is clocked before its registers are read |
 | 0148–0155 | DC28088 NativeAdreno/Metal stack for A618, strict 267 MHz clock qualification, ring-adoption and render-readback checks, and submission-stall diagnostics |
 | 0157–0159 | WCN3990 `/dev/pmem` + `/dev/wlan` transport, bounded RPMh Wi-Fi votes, and the kernel-programmed WLAN SMMU stream |
+| 0170–0172 | Persistent-log `GETLOG` export, bounded GPU waits, and USB reset/disconnect transfer cleanup with endpoint reconfiguration |
 
 ## Key hardware facts
 
