@@ -213,8 +213,8 @@ for fds 0, 1 and 2 before spawning `/var/local/bin/wland l3dhcp`. This corrected
 binary is installed and readback-verified on the phone; the previous
 `45987546268` binary lacked the fix.
 
-The zero-checksum artifact from CI run `46133441427` is installed and
-readback-verified. On hardware it completes WCN3990 association, key installation
+The previous zero-checksum artifact from CI run `46133441427` was installed and
+readback-verified. On hardware it completed WCN3990 association, key installation
 and `en0` link-up, and receives DHCP OFFER-shaped broadcasts at UDP 68. Those
 packets do not match this phone's BOOTP transaction and MAC, and every raw send
 returns `EHOSTUNREACH`, so this phone emits no DISCOVER and no lease follows.
@@ -232,9 +232,13 @@ the required XNU layouts locally. CI run `46151087798` passed for commit
 `ed19a97b620be9272fe9cd6018f348f1a147ace78411cff6350bf7b8e279749a`;
 `netsvc` has SHA-256
 `9dd177fb35f54f840d830968ce87f0c240ebbd98fbe96872a6243fdfb29bf390`.
-Manifests, binary hashes and all eight normalized patch hashes verify. Hardware
-installation and validation remain pending because the phone's USB CDC endpoint
-is not answering ARP or the file service; no kernel rebuild is required.
+Manifests, binary hashes and all eight normalized patch hashes verify. On
+2026-11-28 USB service recovered; the previous `wland` was backed up with SHA-256
+`97c5aa8369b7748fb610b232dc63bfe50ceacf7238ef04299bc2dc16a0fc02d0`, then the
+fixed binary was exact-replaced through root-relative `RM` -> `PUT 0755` ->
+readback -> `SYNC`. The phone returned the expected `ed19a97…9749a` hash.
+`netsvc` was already byte-identical and was left unchanged. The PF_ROUTE binary
+is installed but has not been boot-tested yet; no kernel rebuild is required.
 
 The next boot must show the route socket, an acknowledged scoped
 `255.255.255.255` host-route ADD, and successful raw DISCOVER transmission.
