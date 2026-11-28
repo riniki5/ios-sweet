@@ -1,14 +1,15 @@
 --- a/bsd/kern/sweet_amfi.c
 +++ b/bsd/kern/sweet_amfi.c
-@@ -29,6 +29,7 @@
+@@ -29,6 +29,8 @@
  #include <mach/kern_return.h>
  #include <sys/codesign.h>
  #include <sys/mount.h>
++#include <IOKit/IOBSD.h>
 +#include <sys/priv.h>
  #include <sys/proc.h>
  #include <sys/systm.h>
  #include <sys/ubc_internal.h>
-@@ -308,8 +309,46 @@
+@@ -308,8 +310,51 @@
  	.mpo_vnode_check_signature = sweet_amfi_vnode_check_signature,
  };
  
@@ -17,7 +18,8 @@
 + * -> mac_priv_grant); on iOS Sandbox/AMFI grant them. Without a grant UIKit
 + * apps die in CoreAnimation setup: work_interval_create(CA_CLIENT) needs
 + * PRIV_WORK_INTERVAL ("Failed to create work interval", SpringBoard).
-+ * Grant that one; log the first denial of each other privilege per process.
++ * Grant that one and socket delegation only to holders of its entitlement;
++ * log the first denial of each other privilege per process.
 + */
 +#define SWEET_PRIV_LOG_MAX      64
 +static struct {
@@ -30,6 +32,10 @@
 +sweet_sandbox_priv_grant(kauth_cred_t cred __unused, int priv)
 +{
 +	if (priv == PRIV_WORK_INTERVAL) {
++		return 0;
++	}
++	if (priv == PRIV_NET_PRIVILEGED_SOCKET_DELEGATE &&
++	    IOCurrentTaskHasEntitlement("com.apple.private.network.socket-delegate")) {
 +		return 0;
 +	}
 +	char name[20];
