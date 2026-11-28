@@ -1,0 +1,83 @@
+diff --git a/bsd/dev/sweet_adreno_cp.c b/bsd/dev/sweet_adreno_cp.c
+--- a/bsd/dev/sweet_adreno_cp.c
++++ b/bsd/dev/sweet_adreno_cp.c
+@@ -191,9 +191,9 @@
+   if (info & (1u << 31)) break;
+   gmu->delay_us(gmu->cookie, 10);
+  }
++ if (elapsed == 10000) return ETIMEDOUT;
+  gmu->write(gmu->cookie, GMU_HOST_CLEAR, 1u << 31);
+  gmu->write(gmu->cookie, GMU_HOST_SET, 1u << 31);
+- if (elapsed == 10000) return ETIMEDOUT;
+  if (gmu->read(gmu->cookie, 0x8ffc)) return EIO; /* DCVS_RETURN */
+  return 0;
+ }
+diff --git a/bsd/dev/sweet_gpu.c b/bsd/dev/sweet_gpu.c
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -277,16 +277,20 @@
+ 
+ /* RBBM_PERFCTR_RBBM_0 with countable PERF_RBBM_ALWAYS_COUNT (GX core clock
+  * cycles) against the architected 19.2MHz timer. 0 means not measurable. */
+-static uint64_t
+-sweet_gpu_counter(vm_offset_t core)
++static int
++sweet_gpu_counter(vm_offset_t core, uint64_t *value)
+ {
+ 	uint32_t hi, lo, again;
+-	do {
++	for (unsigned attempt = 0; attempt < 8; ++attempt) {
+ 		hi = sweet_adreno_read((void *)core, 0x41d * 4);
+ 		lo = sweet_adreno_read((void *)core, 0x41c * 4);
+ 		again = sweet_adreno_read((void *)core, 0x41d * 4);
+-	} while (hi != again);
+-	return ((uint64_t)hi << 32) | lo;
++		if (hi == again) {
++			*value = ((uint64_t)hi << 32) | lo;
++			return 0;
++		}
++	}
++	return EIO;
+ }
+ 
+ static uint32_t
+@@ -296,9 +300,18 @@
+ 	sweet_adreno_write((void *)core, 0x507 * 4, 0);         /* RBBM_SEL_0: ALWAYS_COUNT */
+ 	sweet_adreno_barrier(NULL);
+ 	delay(100);
+-	const uint64_t c0 = sweet_gpu_counter(core), t0 = mach_absolute_time();
++	uint64_t c0, c1;
++	if (sweet_gpu_counter(core, &c0)) {
++		printf("SWEET ADRENO: GX counter did not stabilize before sample\n");
++		return 0;
++	}
++	const uint64_t t0 = mach_absolute_time();
+ 	delay(20000);
+-	const uint64_t c1 = sweet_gpu_counter(core), t1 = mach_absolute_time();
++	if (sweet_gpu_counter(core, &c1)) {
++		printf("SWEET ADRENO: GX counter did not stabilize after sample\n");
++		return 0;
++	}
++	const uint64_t t1 = mach_absolute_time();
+ 	uint64_t ns = 0;
+ 	absolutetime_to_nanoseconds(t1 - t0, &ns);
+ 	if (!ns || c1 <= c0 || (c1 >> 63) || c0 == 0xffffffffffffffffULL) {
+@@ -686,8 +699,16 @@
+ 
+ 	/* Touch normally votes L11C at 45 s. The RPMh API also checks completion. */
+ 	clock_interval_to_deadline(60, NSEC_PER_SEC, &deadline);
+-	(void)assert_wait_deadline(&sleep_chan, THREAD_UNINT, deadline);
+-	thread_block(THREAD_CONTINUE_NULL);
++	for (;;) {
++		if (mach_absolute_time() >= deadline) {
++			break;
++		}
++		if (assert_wait_deadline(&sleep_chan, THREAD_UNINT, deadline) != THREAD_WAITING) {
++			printf("SWEET GPU: startup wait assertion failed; no hardware access\n");
++			goto out;
++		}
++		thread_block(THREAD_CONTINUE_NULL);
++	}
+ 	if (stage >= 4) {
+ 		printf("SWEET ADRENO: CX controller v2 starting; no GPU core access\n");
+ 		int error = sweet_gpu_power_cx();
