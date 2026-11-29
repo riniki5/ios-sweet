@@ -79,7 +79,8 @@
 - Static audit found that a USB bus reset/disconnect leaves `ud.configured` set, so the next `SET_CONFIGURATION` skips endpoint setup and RX is never re-armed. A fuller transfer-resource/reset implementation exists in local prior-art trees, but it was not integrated or hardware-validated; it remains separate from the delegated-socket entitlement test.
 - The failure was reproduced on 2026-11-28 after restarting WSL: the `1209:0001` gadget re-enumerated on USBIP bus `3-5`, but `enx02005e77ee01` remained `UNKNOWN` without carrier, ping to `192.168.7.2` failed and TCP `2223` returned no route. USBIP reattachment alone did not restore data.
 - Patch `0172-sweet-usb-reset-reconfigure.patch` records successful data-endpoint transfer-resource indices and explicit active state, ends active RX/TX/interrupt transfers before reset buffer reuse, clears queued TX mbufs, disables data endpoints, posts link-off and allows a fresh `SET_CONFIGURATION(1)`. It handles configuration zero, rejects invalid configurations, and ignores late data completions while unconfigured. Unlike the scratch prior art, resource index zero is valid and cleanup/setup errors do not permanently poison later reconfiguration.
-- Patch `0172` SHA-256 is `e3e01d6ec616cc40cadefe0db08ed08f502d2637071eb7071438a8f3f6c1c82a`; the current baseline source is `be802260ec54192f3a30fe5f2f531def356f358aba4651b0562453d220bed75d` and the patched source is `bacd9d5e447b546821a85171a0dbf64544faec7233ec690cb5a11c55d53d5901`. Dry-run apply, actual apply, line-ending-normalized source comparison, reverse apply and exact normalized baseline restoration pass. Repository validation passes, replaying the saved `sweet_usb.c` XNU compile command reports `0 of 1 files failed`, and full XNU CI run `46174993972` passed for `7730913`. The verified 17,526,192-byte kernel has SHA-256 `40701829ad7bc326839388f1d4690896ad6fbe003f9ccb68bfb8513796bca36e`; its extracted build tree contains the reset/reconfiguration source. Temporary-boot reattach validation remains pending.
+- Patch `0172` SHA-256 is `e3e01d6ec616cc40cadefe0db08ed08f502d2637071eb7071438a8f3f6c1c82a`; the current baseline source is `be802260ec54192f3a30fe5f2f531def356f358aba4651b0562453d220bed75d` and the patched source is `bacd9d5e447b546821a85171a0dbf64544faec7233ec690cb5a11c55d53d5901`. Dry-run apply, actual apply, line-ending-normalized source comparison, reverse apply and exact normalized baseline restoration pass. Repository validation passes, replaying the saved `sweet_usb.c` XNU compile command reports `0 of 1 files failed`, and full XNU CI run `46174993972` passed for `7730913`. The verified 17,526,192-byte kernel has SHA-256 `40701829ad7bc326839388f1d4690896ad6fbe003f9ccb68bfb8513796bca36e`; its extracted build tree contains the reset/reconfiguration source.
+- On 2026-11-29 fastboot device `b865e96` (`product: toco`) temporarily booted `work-toco/shim-boot-wifi-usb-reset-stage0-46174993972.img`; no partition was flashed. The `1209:0001` gadget enumerated. After USBIP detach/reattach, `enx02005e77ee01` regained carrier, ARP resolved, three of three ICMP replies returned and TCP `2223` reopened. A second host-detach cycle made the gadget disappear and re-enumerate without a phone reboot; WSL again restored carrier, ARP, 3/3 ICMP and TCP `2223`. This hardware-qualifies patch `0172`. Console and `GETLOG` evidence is preserved outside git as `work-toco/xnu-46174993972-usb-reset-hw-20261129.console.log` and `.getlog.raw`.
 
 ## Hardware evidence
 
@@ -91,7 +92,7 @@
 ## Active blockers
 
 - Wi-Fi Layer 3 is validated on hardware: association/key installation, PF_ROUTE bootstrap, DHCP lease, scoped default route, resolver/SystemConfiguration publication, inbound ICMP and outbound LAN HTTP all work. The entitlement-fix boot repeated DHCP/routing and removed the targeted `nsurlsessiond`/`mDNSResponder` delegated-socket denials. The remaining blocker is application integration: Internet Settings spins, Safari output is unconfirmed, and DNS/HTTPS are unproven. Apple80211 virtual-interface role/parent requests 96/97 are refused but are not proven to be the cause.
-- USB CDC/file service stops answering after host reset/reattach because the driver leaves stale configuration and transfers active. Patch `0172` implements cleanup/reconfiguration and passes replay/local compile checks; XNU CI run `46174993972` passed, while hardware reattach validation is pending.
+- USB CDC/file service previously stopped answering after host reset/reattach because the driver left stale configuration and transfers active. Patch `0172` is hardware-qualified: two host-side USBIP detach/re-enumeration/reattach cycles on 2026-11-29 restored carrier, ARP, ICMP and TCP `2223` without rebooting the phone.
 - XNU CI treats every repository-owned patch as required. The redundant `0150` delay patch was removed because `0148` already supplies the same 60-second delay. Patches `0171` and `0172` both passed full kernel CI in run `46174993972`.
 - PosterBoard first-time setup asserts because an asynchronous active-poster fetch can populate `_stateLock_switcherConfiguration` before the extension update. The exact assertion and race are statically proven; the same-length cache patch is prepared but not applied. A fresh boot must be captured with UDP `5140` armed before `fastboot boot`.
 - Shader/GMEM execution and the NativeAdreno/Metal userspace ABI remain unqualified on hardware.
@@ -124,16 +125,15 @@ downloaded, checksum-verified and packaged as
 SHA-256 `eac36bcc9104b321c2f37c5e8985da8627e3081937f30e18cccc2c986117e22a`).
 All ten embedded kernel segments match the post-fixup CI kernel, the payload and
 boot ramdisk match byte-for-byte, and the command line selects stage 0 with
-Wi-Fi, the file service and persistent logging enabled. Test it only with
-`fastboot boot`; no partition flash is needed.
+Wi-Fi, the file service and persistent logging enabled. The image temporarily
+booted on 2026-11-29 and passed two host-side USBIP reset/recovery cycles as
+recorded above; no partition flash was needed.
 
-On that boot, reproduce a host-side USBIP detach/reattach or WSL restart and
-verify carrier, ARP, ICMP, TCP `2223` and `GETLOG` recover without rebooting the
-phone. Then retest Internet Settings and Safari separately, prove DNS and HTTPS
-directly, and recheck link stability. Layer-3 DHCP/routing and the delegated
-socket grant no longer need repeated bring-up unless they regress. Do not weaken
-strict BOOTP validation or blindly accept Apple80211 `SET_PROPERTY` request 383.
-Arm UDP `5140` before boot and preserve the raw capture outside git.
+Retest Internet Settings and Safari separately, prove DNS and HTTPS directly,
+and recheck link stability. Layer-3 DHCP/routing and the delegated socket grant
+no longer need repeated bring-up unless they regress. Do not weaken strict BOOTP
+validation or blindly accept Apple80211 `SET_PROPERTY` request 383. Arm UDP
+`5140` before boot and preserve the raw capture outside git.
 
 The PosterBoard shared-cache patch remains a separate recovery-only ranged
 write against a matching phone block, never a `userdata` flash. The existing
@@ -218,7 +218,8 @@ Do not boot older scratch shims: they still contain the 800 MHz default, permiss
 - `work-toco/xnu-46158361885/boot-delegated.console`: 23,909-byte live UDP `5140` capture from the same boot, proving DHCP/default-route/configd reconciliation; raw device data stays outside git.
 - `work-toco/usb-reset-patch/`: before/after/replay source fixtures for patch `0172`; the replay target is restored to the normalized baseline after reverse-check.
 - `work-toco/xnu-46174993972/`: checksum-verified XNU CI kernel and extracted build tree for `7730913`; the kernel SHA-256 is `40701829ad7bc326839388f1d4690896ad6fbe003f9ccb68bfb8513796bca36e`.
-- `work-toco/shim-boot-wifi-usb-reset-stage0-46174993972.img`: verified stage-0 Wi-Fi/file-service/persistent-log image for patch `0172`; SHA-256 `eac36bcc9104b321c2f37c5e8985da8627e3081937f30e18cccc2c986117e22a`.
+- `work-toco/shim-boot-wifi-usb-reset-stage0-46174993972.img`: verified stage-0 Wi-Fi/file-service/persistent-log image for patch `0172`; SHA-256 `eac36bcc9104b321c2f37c5e8985da8627e3081937f30e18cccc2c986117e22a`; temporarily booted and USB-reset-qualified on 2026-11-29.
+- `work-toco/xnu-46174993972-usb-reset-hw-20261129.console.log` and `.getlog.raw`: live console and raw persistent log from that temporary boot; both stay outside git.
 - `work-toco/wland-current.log`: read-only userspace Wi-Fi log used to confirm association, missing DHCP and repeated link loss.
 - `work-toco/phone-wland`: earlier read-only `wland` baseline; SHA-256 matches CI run `45729871060`. `work-toco/phone-wland-spinning-current-20261127` preserves the earlier installed `45987546268` binary; corrected `46009265668` superseded it on 2026-11-28.
 - `work-toco/phone-launchd.plist`: read-only launchd snapshot confirming the installed job and network daemon configuration.

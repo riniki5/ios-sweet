@@ -260,7 +260,9 @@ data endpoints and permits clean reconfiguration. Replay/reversal and the saved
 XNU compile command pass; XNU CI run `46174993972` passed for `7730913`. Its
 checksum-verified kernel has SHA-256
 `40701829ad7bc326839388f1d4690896ad6fbe003f9ccb68bfb8513796bca36e`.
-A temporary-boot reattach test remains pending.
+On 2026-11-29 the image temporarily booted on `toco`, and two host-side USBIP
+detach/re-enumeration/reattach cycles restored carrier, ARP, 3/3 ICMP replies
+and TCP `2223` without rebooting the phone. This hardware-qualifies patch `0172`.
 Wi-Fi lockdown accepts TCP `62078` but does not answer `QueryType`, so it cannot
 currently provide syslog or a diagnostic shell. Keep the file service bound only
 to the USB Ethernet link.
