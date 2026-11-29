@@ -1,0 +1,82 @@
+--- a/bsd/dev/flame_wlan.c
++++ b/bsd/dev/flame_wlan.c
+@@ -248,7 +248,7 @@ fw_open(__unused dev_t dev, __unused int flags, __unused int devtype, __unused p
+ }
+ 
+ static int
+-fw_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
++fw_close(__unused dev_t dev, __unused int flags, __unused int devtype, proc_t p)
+ {
+ 	lck_mtx_lock(&fw_lock);
+ 	bool was_up = fw_link_up;
+@@ -260,7 +260,14 @@ fw_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused
+ 	wakeup(&fw_left_status);
+ 	wakeup(&fw_q_count);
+ 	lck_mtx_unlock(&fw_lock);
+-	printf("flame wlan: the radio's side closed /dev/wlan (%llu frames dropped)\n", fw_tx_dropped);
++	char closer[32] = "?";
++	int pid = -1;
++	if (p != NULL) {
++		pid = proc_pid(p);
++		proc_name(pid, closer, sizeof(closer));
++	}
++	printf("flame wlan: the radio's side closed /dev/wlan by %s[%d] (%llu frames dropped)\n",
++	    closer, pid, fw_tx_dropped);
+ 	if (was_up && flame_wlan_link_hook != NULL) {
+ 		flame_wlan_link_hook(false);
+ 	}
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1454,6 +1454,42 @@ exit1(proc_t p, int rv, int *retval)
+ 	return exit1_internal(p, rv, retval, FALSE, TRUE, 0);
+ }
+ 
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++static atomic_uint sweet_app_exit_count;
++
++static bool
++sweet_app_exit_wanted(const char *name)
++{
++	return strcmp(name, "MobileSafari") == 0 || strcmp(name, "wland") == 0 ||
++	       strcmp(name, "wifid") == 0 || strncmp(name, "com.apple.WebKit.", sizeof("com.apple.WebKit.") - 1) == 0;
++}
++
++static void
++sweet_log_app_exit(proc_t p, int rv, int jetsam_flags, struct os_reason *reason)
++{
++	int enabled = 0;
++	if (!PE_parse_boot_argn("sweetappexit", &enabled, sizeof(enabled)) || !enabled ||
++	    !sweet_app_exit_wanted(p->p_name)) {
++		return;
++	}
++	if (atomic_fetch_add_explicit(&sweet_app_exit_count, 1, memory_order_relaxed) >= 256) {
++		return;
++	}
++	unsigned namespace = 0;
++	uint64_t code = 0;
++	const char *description = NULL;
++	if (reason != OS_REASON_NULL) {
++		namespace = reason->osr_namespace;
++		code = reason->osr_code;
++		description = exit_reason_get_string_desc(reason);
++	}
++	printf("APP EXIT %s[%d] raw 0x%x exit %d sig %d jetsam 0x%x reason %u 0x%llx %s\n",
++	    p->p_name, proc_pid(p), rv, WIFEXITED(rv) ? WEXITSTATUS(rv) : -1,
++	    WIFSIGNALED(rv) ? WTERMSIG(rv) : 0, jetsam_flags, namespace, code,
++	    description != NULL ? description : "(none)");
++}
++#endif
++
+ int
+ exit1_internal(proc_t p, int rv, int *retval, boolean_t thread_can_terminate, boolean_t perf_notify,
+     int jetsam_flags)
+@@ -1579,6 +1615,9 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
+ 	p->p_lflag |= P_LEXIT;
+ 	p->p_xstat = rv;
+ 	p->p_lflag |= jetsam_flags;
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	sweet_log_app_exit(p, rv, jetsam_flags, exit_reason);
++#endif
+ 
+ 	proc_transend(p, 1);
+ 	proc_unlock(p);
