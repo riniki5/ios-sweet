@@ -1,4 +1,4 @@
-# Current toco status — 2026-11-28
+# Current toco status — 2026-11-29
 
 ## Current target
 
@@ -58,6 +58,16 @@
 - Apple80211 requests `96` (`VIRTUAL_IF_ROLE`) and `97` (`VIRTUAL_IF_PARENT`) are refused in the new log. They are not DHCP/routing requests and are not proven to cause the Settings spinner. Request `383` is `SET_PROPERTY`, not a DHCP/routing request. Public iOS 16.7 prior art leaves it unhandled while Wi-Fi works, so do not turn it into a blind success. Status gets 5, 6, 8, 14, 17 and 18 are also refused here; evaluate them only after the application-level retest.
 - USB CDC/file service worked for installation and initial Layer-3 checks, then stopped answering ARP/TCP while Wi-Fi remained usable. Wi-Fi lockdown accepts TCP `62078` but never answers `QueryType`, so syslog/service startup through that path is unavailable. Keep the root file service USB-only.
 
+## Wi-Fi application evidence — 2026-11-29
+
+- The patch-`0172` boot's fresh `GETLOG` and `wland.log` confirm WPA2 key installation, link-up, DHCP OFFER/REQUEST/ACK, a valid lease, scoped default route, resolver/SystemConfiguration publication and continued association. The radio remained in state 5 with increasing TX/RX counters and no reported TX failures; `en0` counters later reached 245 sent and 6,168 received frames with zero interface drops.
+- Internet Settings still spins. Its Apple80211 path is active rather than absent: `wifid` receives ten scan results, reads the current network repeatedly and polls supported channels/status. Request 383 (`SET_PROPERTY`) and country-code request 51 are refused, but local iOS 16.7 prior art records the same refusals as harmless while Wi-Fi works. Virtual-interface role/parent requests 96/97 occur only early in boot and are not repeated during the spinner. No speculative success response or invented P2P/AWDL parent was added.
+- The user opened Safari during the capture. The persistent log records `MobileSafari`, multiple `WebKit.WebContent` processes, `WebKit.Networking`, `WebKit.GPU`, `trustd` and `securityuploadd` launches, plus touch activity and rising `en0` traffic. This proves application startup and traffic, not DNS resolution, TCP/TLS success or page rendering; the user still reports the Settings spinner and no Safari result was confirmed.
+- Host-side AF_PACKET capture on the USB CDC interface cannot answer the remaining question: it sees the phone's USB Ethernet syslog/ARP traffic, not the separate Wi-Fi `en0` frames. The capture was stopped after this limitation was established.
+- The current kernel already supports bounded `net_trace=N` and `net_names=1` diagnostics in `redwood_net.c`: outbound DNS names, outbound TCP SYNs and the first N IPv4/ARP frames in either direction. A diagnostic copy of the hardware-qualified patch-`0172` image was created without rebuilding or editing the kernel. Only its 608-byte payload command-line field changed, appending `net_trace=2000 net_names=1`.
+- `work-toco/shim-boot-wifi-usb-reset-nettrace-46174993972.img` is 17,580,032 bytes with SHA-256 `081c511449cc7d134396eeaa5a59c399b1c2d5108ee08ee4efd842e49b27beaf`. Its 16,991,904-byte payload has SHA-256 `c80171c4aabc3e883cbc3fc79c40610c2a98dec1bec964dc6f1d8a50f7caa928`; all ten embedded kernel segments match the post-fixup CI kernel `40701829ad7bc326839388f1d4690896ad6fbe003f9ccb68bfb8513796bca36e`. It has not yet been booted.
+- Raw evidence remains outside git at `work-toco/xnu-46174993972-settings-app-20261129.getlog.raw`, `.SWEETLOG.txt`, `.wland.log` and `xnu-46174993972-usb.live.log`. These contain personal network/device data and must not be committed.
+
 ## PosterBoard spinner diagnosis — 2026-11-28
 
 - The preserved preceding-boot log contains two PosterBoard SIGTRAPs. After subtracting the `0x47994000` shared-cache slide, the crash PC is `0x1c1778268` in `-[PBFPosterExtensionDataStore _stateLock_setupSwitcherConfigurationForFirstTime]` (`0x1c1777a70`-`0x1c177836c`). The exact assertion is `Invalid condition not satisfying: !_stateLock_switcherConfiguration`; ivar `_stateLock_switcherConfiguration` is at offset `0x98`, and `_stateLock_initialExtensionsLoaded` is byte `0xe9`.
@@ -91,7 +101,7 @@
 
 ## Active blockers
 
-- Wi-Fi Layer 3 is validated on hardware: association/key installation, PF_ROUTE bootstrap, DHCP lease, scoped default route, resolver/SystemConfiguration publication, inbound ICMP and outbound LAN HTTP all work. The entitlement-fix boot repeated DHCP/routing and removed the targeted `nsurlsessiond`/`mDNSResponder` delegated-socket denials. The remaining blocker is application integration: Internet Settings spins, Safari output is unconfirmed, and DNS/HTTPS are unproven. Apple80211 virtual-interface role/parent requests 96/97 are refused but are not proven to be the cause.
+- Wi-Fi Layer 3 is validated on hardware: association/key installation, PF_ROUTE bootstrap, DHCP lease, scoped default route, resolver/SystemConfiguration publication, inbound ICMP and outbound LAN HTTP all work. The entitlement-fix boot repeated DHCP/routing and removed the targeted `nsurlsessiond`/`mDNSResponder` delegated-socket denials. The remaining blocker is application integration: Internet Settings spins, Safari/WebKit launch and move traffic, but DNS/HTTPS/page rendering are unproven. Apple80211 virtual-interface role/parent requests 96/97, request 383 and country-code refusals are not proven causal; collect the bounded kernel network trace before changing them.
 - USB CDC/file service previously stopped answering after host reset/reattach because the driver left stale configuration and transfers active. Patch `0172` is hardware-qualified: two host-side USBIP detach/re-enumeration/reattach cycles on 2026-11-29 restored carrier, ARP, ICMP and TCP `2223` without rebooting the phone.
 - XNU CI treats every repository-owned patch as required. The redundant `0150` delay patch was removed because `0148` already supplies the same 60-second delay. Patches `0171` and `0172` both passed full kernel CI in run `46174993972`.
 - PosterBoard first-time setup asserts because an asynchronous active-poster fetch can populate `_stateLock_switcherConfiguration` before the extension update. The exact assertion and race are statically proven; the same-length cache patch is prepared but not applied. A fresh boot must be captured with UDP `5140` armed before `fastboot boot`.
@@ -129,11 +139,17 @@ Wi-Fi, the file service and persistent logging enabled. The image temporarily
 booted on 2026-11-29 and passed two host-side USBIP reset/recovery cycles as
 recorded above; no partition flash was needed.
 
-Retest Internet Settings and Safari separately, prove DNS and HTTPS directly,
-and recheck link stability. Layer-3 DHCP/routing and the delegated socket grant
-no longer need repeated bring-up unless they regress. Do not weaken strict BOOTP
-validation or blindly accept Apple80211 `SET_PROPERTY` request 383. Arm UDP
-`5140` before boot and preserve the raw capture outside git.
+Retest Internet Settings and Safari separately with the verified network-trace copy
+`work-toco/shim-boot-wifi-usb-reset-nettrace-46174993972.img` (17,580,032 bytes,
+SHA-256 `081c511449cc7d134396eeaa5a59c399b1c2d5108ee08ee4efd842e49b27beaf`).
+It is the same ten kernel segments as the hardware-qualified patch-`0172` image and
+only appends `net_trace=2000 net_names=1` to the payload command line. Arm UDP
+`5140` before `fastboot boot`, then look for DNS questions/replies, TCP SYN/SYNACK/RST
+and subsequent TLS records. Prove DNS and HTTPS directly and recheck link stability.
+Layer-3 DHCP/routing and the delegated socket grant no longer need repeated bring-up
+unless they regress. Do not weaken strict BOOTP validation, blindly accept Apple80211
+`SET_PROPERTY` request 383 or invent a virtual-interface parent. Preserve the raw
+capture outside git.
 
 The PosterBoard shared-cache patch remains a separate recovery-only ranged
 write against a matching phone block, never a `userdata` flash. The existing
@@ -219,6 +235,9 @@ Do not boot older scratch shims: they still contain the 800 MHz default, permiss
 - `work-toco/usb-reset-patch/`: before/after/replay source fixtures for patch `0172`; the replay target is restored to the normalized baseline after reverse-check.
 - `work-toco/xnu-46174993972/`: checksum-verified XNU CI kernel and extracted build tree for `7730913`; the kernel SHA-256 is `40701829ad7bc326839388f1d4690896ad6fbe003f9ccb68bfb8513796bca36e`.
 - `work-toco/shim-boot-wifi-usb-reset-stage0-46174993972.img`: verified stage-0 Wi-Fi/file-service/persistent-log image for patch `0172`; SHA-256 `eac36bcc9104b321c2f37c5e8985da8627e3081937f30e18cccc2c986117e22a`; temporarily booted and USB-reset-qualified on 2026-11-29.
+- `work-toco/shim-boot-wifi-usb-reset-nettrace-46174993972.img`: verified command-line-only diagnostic copy with `net_trace=2000 net_names=1`; SHA-256 `081c511449cc7d134396eeaa5a59c399b1c2d5108ee08ee4efd842e49b27beaf`; all ten kernel segments match the patch-`0172` CI kernel; not yet booted.
+- `work-toco/xnu-46174993972-settings-app-20261129.getlog.raw`, `.SWEETLOG.txt` and `.wland.log`: fresh Settings/Safari evidence from the patch-`0172` boot; raw files contain personal network/device data and stay outside git.
+- `work-toco/xnu-46174993972-usb.live.log`: live USB console capture correlated with the persistent log; raw device data stays outside git.
 - `work-toco/xnu-46174993972-usb-reset-hw-20261129.console.log` and `.getlog.raw`: live console and raw persistent log from that temporary boot; both stay outside git.
 - `work-toco/wland-current.log`: read-only userspace Wi-Fi log used to confirm association, missing DHCP and repeated link loss.
 - `work-toco/phone-wland`: earlier read-only `wland` baseline; SHA-256 matches CI run `45729871060`. `work-toco/phone-wland-spinning-current-20261127` preserves the earlier installed `45987546268` binary; corrected `46009265668` superseded it on 2026-11-28.
